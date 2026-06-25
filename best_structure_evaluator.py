@@ -9,7 +9,6 @@ class BestStructureEvaluator:
 
     def __init__(self):
         self._qwen = get_client()
-        pass
 
     def find_best_structure(self, ep: list[Page], persona1: list[str], persona2: list[str]):
         rewards = np.zeros(3)
@@ -17,14 +16,14 @@ class BestStructureEvaluator:
         for i in range(3):
             questions = self._generate_queries(persona1, persona2)
             session =  self._build_session_for_structure(ep, structures[i])
-            responses = []
+            prompts = []
             for question in questions:
                 query = question["query"]
                 relevant_pages = self._retrieve_from_session(session, self._qwen.embed(query))
-                prompt_for_response = self._build_response_prompt(query, relevant_pages)
-                answer = self._qwen.generate(prompt_for_response)
-                responses.append(answer)
-            r_judge = self._compute_judge_reward(responses, questions)
+                prompts.append(self._build_response_prompt(query, relevant_pages))
+            responses = self._qwen.generate_batch(prompts)
+            response_texts = [res.text for res in responses]
+            r_judge = self._compute_judge_reward(response_texts, questions)
             memory_layout_string = self._build_memory_layout_string(session)
             r_mem = self._compute_memory_util(memory_layout_string, session.summary)
             rewards[i] = self.lambda_q * r_judge + self.lambda_m * r_mem
@@ -102,7 +101,7 @@ class BestStructureEvaluator:
         Rate the factual correctness of ONLY the Predicted Answer on a scale from 0.0 (completely wrong/hallucinated) to 1.0 (perfectly accurate representation of the fact). 
         Do not penalize for minor syntactic variations, phrasing adjustments, or synonyms as long as the core fact matches.
 
-        Your output MUST be a SINGLE float value between 0.0 and 1.0. Output NOTHING else.
+        IMPORTANT: Your output MUST be a SINGLE float value between 0.0 and 1.0. Output NOTHING else.
         """
 
         total_score=0.0
@@ -118,8 +117,12 @@ class BestStructureEvaluator:
                 user=user_prompt,
                 system=system_prompt_for_judgement
             )
-            total_score += float(response)
-        return total_score/5.0
+            try:
+              total_score += float(response)
+            except Exception as e:
+              total_score += float(response[:3])
+              
+        return total_score/3.0
 
     
     def _compute_memory_util(self, memory_layout_string, ground_truth_string):
